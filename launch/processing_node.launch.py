@@ -26,10 +26,10 @@ def generate_launch_description():
                 {"y_filter_max": 3.0},     # m
                 {"z_filter_min": -2.5},    # m
                 {"z_filter_max": 4.0},     # m
-                {"x_inv_filter_min": -0.3},    # m <-0.3 m leads to self-detection
-                {"x_inv_filter_max": 0.0},     # m < 0.0 m leads to self-detection
-                {"y_inv_filter_min": -0.3},    # m <-0.3m leads to self-detection
-                {"y_inv_filter_max": 0.3},     # m <0.3m leads to self-detection
+                {"x_inv_filter_min": -0.6},    # m -0.4 m seems to lead to self-detection; -0.6 m seems ok
+                {"x_inv_filter_max": 0.2},     # m  0.1 m seems to lead to self-detection
+                {"y_inv_filter_min": -0.5},    # m -0.4m leads to self-detection
+                {"y_inv_filter_max": 0.5},     # m 0.4m leads to self-detection
                 {"z_inv_filter_min": -2.5},    # m
                 {"z_inv_filter_max": 4.0},     # m
                 {"plane_max_iterations": 100},

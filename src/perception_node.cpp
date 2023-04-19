@@ -134,7 +134,23 @@ class PerceptionNode : public rclcpp::Node
          */
         void cloud_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr recent_cloud)
         {
+
             RCLCPP_INFO(this->get_logger(), "Cloud service called; getting a PointCloud2 on topic %s", cloud_topic);
+            // Check if the point cloud is valid
+            if (recent_cloud->data.empty()) {
+                RCLCPP_WARN(get_logger(), "Received empty point cloud, skipping processing");
+                return;
+            }
+
+             // Convert from ROS message to PCL point cloud
+             pcl::PointCloud<pcl::PointXYZRGB>::Ptr pcl_cloud(new pcl::PointCloud<pcl::PointXYZRGB>);
+             pcl::fromROSMsg(*recent_cloud, *pcl_cloud);
+
+              // Check if the point cloud is valid
+              if (pcl_cloud->size() == 0) {
+                RCLCPP_WARN(get_logger(), "Received point cloud with zero points, skipping processing");
+                return;
+                }
 
 
             /* ========================================
@@ -168,33 +184,35 @@ class PerceptionNode : public rclcpp::Node
              * TRANSFORM PointCloud2 FROM CAMERA FRAME TO WORLD FRAME
              */
             geometry_msgs::msg::TransformStamped stransform;
-
             try
             {
-                stransform = tf_buffer_->lookupTransform(world_frame, camera_frame,
-                                                         tf2::TimePointZero, tf2::durationFromSec(3));
+                    stransform = tf_buffer_->lookupTransform(world_frame, camera_frame,
+                                                             tf2::TimePointZero, tf2::durationFromSec(3));
 
             }
             catch (const tf2::TransformException & ex)
             {
                 RCLCPP_ERROR(this->get_logger(), "%s", ex.what());
-            }
+                }
 
-            sensor_msgs::msg::PointCloud2 xyz_filter_cloud_msg;
-            pcl::toROSMsg(xyz_inv_filtered_cloud, xyz_filter_cloud_msg);
-            // pcl::toROSMsg(xyz_filtered_cloud, xyz_filter_cloud_msg);
-            sensor_msgs::msg::PointCloud2 transformed_cloud;
-            pcl_ros::transformPointCloud(world_frame, stransform, xyz_filter_cloud_msg, transformed_cloud);
-            pcl::PointCloud<pcl::PointXYZ> final_cloud;
-            pcl::fromROSMsg(transformed_cloud, final_cloud);
+            try
+            {
+                sensor_msgs::msg::PointCloud2 xyz_filter_cloud_msg;
+                pcl::toROSMsg(xyz_inv_filtered_cloud, xyz_filter_cloud_msg);
+                // pcl::toROSMsg(xyz_filtered_cloud, xyz_filter_cloud_msg);
+                sensor_msgs::msg::PointCloud2 transformed_cloud;
+                pcl_ros::transformPointCloud(world_frame, stransform, xyz_filter_cloud_msg, transformed_cloud);
+                pcl::PointCloud<pcl::PointXYZ> final_cloud;
+                pcl::fromROSMsg(transformed_cloud, final_cloud);
 
 
-            std::string fname;
+                std::string fname;
 
-            fname = pcl_data_path + boost::lexical_cast<std::string>(transformed_cloud.header.stamp.nanosec) + ".pcd";
-     
-            impl_.writeBinary(
-                fname, final_cloud);
+                fname = pcl_data_path + boost::lexical_cast<std::string>(transformed_cloud.header.stamp.nanosec) + ".pcd";
+
+                impl_.writeBinary(
+                    fname, final_cloud);
+
 
 
 
@@ -434,6 +452,11 @@ class PerceptionNode : public rclcpp::Node
             // this->publishPointCloud(polygon_publisher_, *prism_filtered_cloud);
 
         }
+           catch (const pcl::IOException & ex) {
+                RCLCPP_WARN(this->get_logger(), "Exception thrown during PCL processing: %s", ex.what());
+                return;
+    }
+}
 
         void publishPointCloud(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr publisher,
                                pcl::PointCloud<pcl::PointXYZ> point_cloud)
