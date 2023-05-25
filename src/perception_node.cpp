@@ -3,26 +3,34 @@
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/transform_broadcaster.h>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+// #include <geometry_msgs/TransformStamped.h>
 #include <rclcpp/qos.hpp>
 #include "boost/lexical_cast.hpp"
-
 // PCL specific includes
 #include <pcl_conversions/pcl_conversions.h>
-#include <pcl_ros/transforms.hpp>
-
+#include <pcl/io/pcd_io.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/filters/passthrough.h>
-#include <pcl/sample_consensus/method_types.h>
-#include <pcl/sample_consensus/model_types.h>
-#include <pcl/segmentation/sac_segmentation.h>
-#include <pcl/filters/extract_indices.h>
-#include <pcl/segmentation/extract_clusters.h>
 #include <pcl/filters/crop_box.h>
 #include <pcl/filters/statistical_outlier_removal.h>
 #include <tf2/convert.h>
 #include <tf2_eigen/tf2_eigen.hpp>
 #include <tf2/LinearMath/Quaternion.h>
-#include <pcl/segmentation/extract_polygonal_prism_data.h>
+#include <Eigen/Geometry> // for Quaternionf
+
+
+std::ostream& operator<< (std::ostream& os, const geometry_msgs::msg::TransformStamped& t)
+{  
+    os << t.transform.translation.x;
+    os << ',' << t.transform.translation.y;
+    os << ',' << t.transform.translation.z;
+    os << ',' << t.transform.rotation.x;
+    os << ',' << t.transform.rotation.y;
+    os << ',' << t.transform.rotation.z;
+    os << ',' << t.transform.rotation.w;
+    return os;
+};
+
 
 class PerceptionNode : public rclcpp::Node
 {
@@ -37,24 +45,14 @@ class PerceptionNode : public rclcpp::Node
              */
             RCLCPP_INFO(this->get_logger(), "Setting up publishers");
 
-            voxel_grid_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("voxel_cluster", 1);
-            passthrough_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("passthrough_cluster", 1);
-            plane_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("plane_cluster", 1);
-            euclidean_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("euclidean_cluster", 1);
-            stat_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("stat_cluster", 1);
-            polygon_publisher_ =
-                this->create_publisher<sensor_msgs::msg::PointCloud2>("polygon_cluster", 1);
+            filtered_cloud_publisher_ =
+                this->create_publisher<sensor_msgs::msg::PointCloud2>("filtered_cloud", 1);
 
 
             /*
              * SET UP PARAMETERS (COULD BE INPUT FROM LAUNCH FILE/TERMINAL)
              */
-            rclcpp::Parameter cloud_topic_param, world_frame_param, camera_frame_param, pcl_data_path_param, voxel_leaf_size_param,
+            rclcpp::Parameter cloud_topic_param, world_frame_param, map_frame_param, lidar_frame_param, pcl_data_path_param, voxel_leaf_size_param,
                 x_filter_min_param, x_filter_max_param, y_filter_min_param, y_filter_max_param, z_filter_min_param,
                 z_filter_max_param, x_inv_filter_min_param, x_inv_filter_max_param, y_inv_filter_min_param, y_inv_filter_max_param, z_inv_filter_min_param,
                 z_inv_filter_max_param, plane_max_iter_param, plane_dist_thresh_param, cluster_tol_param,
@@ -63,8 +61,9 @@ class PerceptionNode : public rclcpp::Node
             RCLCPP_INFO(this->get_logger(), "Getting parameters");
 
             this->get_parameter_or("cloud_topic", cloud_topic_param, rclcpp::Parameter("", "/kinect/depth_registered/points"));
-            this->get_parameter_or("world_frame", world_frame_param, rclcpp::Parameter("", "kinect_link"));
-            this->get_parameter_or("camera_frame", camera_frame_param, rclcpp::Parameter("", "kinect_link"));
+            this->get_parameter_or("world_frame", world_frame_param, rclcpp::Parameter("", "utm"));
+            this->get_parameter_or("map_frame", map_frame_param, rclcpp::Parameter("", "map"));
+            this->get_parameter_or("lidar_frame", lidar_frame_param, rclcpp::Parameter("", "kinect_link"));
             this->get_parameter_or("pcl_data_path", pcl_data_path_param, rclcpp::Parameter("", "/home/karuna/Data/pcd/"));
             this->get_parameter_or("voxel_leaf_size", voxel_leaf_size_param, rclcpp::Parameter("", 0.002));
             this->get_parameter_or("x_filter_min", x_filter_min_param, rclcpp::Parameter("", -2.5));
@@ -87,7 +86,8 @@ class PerceptionNode : public rclcpp::Node
 
             cloud_topic = cloud_topic_param.as_string();
             world_frame = world_frame_param.as_string();
-            camera_frame = camera_frame_param.as_string();
+            map_frame = map_frame_param.as_string();
+            lidar_frame = lidar_frame_param.as_string();
             voxel_leaf_size = float(voxel_leaf_size_param.as_double());
             pcl_data_path = pcl_data_path_param.as_string();
             x_filter_min = x_filter_min_param.as_double();
@@ -123,6 +123,7 @@ class PerceptionNode : public rclcpp::Node
             tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
             tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
             br = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+            tf_writer();
         }
 
     private:
@@ -132,10 +133,11 @@ class PerceptionNode : public rclcpp::Node
         /*
          * LISTEN FOR PointCloud2
          */
+
         void cloud_callback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr recent_cloud)
         {
 
-            RCLCPP_INFO(this->get_logger(), "Cloud service called; getting a PointCloud2 on topic %s", cloud_topic);
+            RCLCPP_INFO(this->get_logger(), "Cloud service called; getting a PointCloud2 on topic %s", cloud_topic.c_str());
             // Check if the point cloud is valid
             if (recent_cloud->data.empty()) {
                 RCLCPP_WARN(get_logger(), "Received empty point cloud, skipping processing");
@@ -181,282 +183,47 @@ class PerceptionNode : public rclcpp::Node
 
 
             /*
-             * TRANSFORM PointCloud2 FROM CAMERA FRAME TO WORLD FRAME
+             * TRANSFORM PointCloud2 FROM LIDAR FRAME TO MAP FRAME
              */
             geometry_msgs::msg::TransformStamped stransform;
             try
             {
-                    stransform = tf_buffer_->lookupTransform(world_frame, camera_frame,
-                                                             tf2::TimePointZero, tf2::durationFromSec(3));
+                    stransform = tf_buffer_->lookupTransform(map_frame, lidar_frame,
+                                                             recent_cloud -> header.stamp, tf2::durationFromSec(0.2));
 
             }
             catch (const tf2::TransformException & ex)
             {
                 RCLCPP_ERROR(this->get_logger(), "%s", ex.what());
+                return;
                 }
 
             try
             {
-                sensor_msgs::msg::PointCloud2 xyz_filter_cloud_msg;
-                pcl::toROSMsg(xyz_inv_filtered_cloud, xyz_filter_cloud_msg);
-                // pcl::toROSMsg(xyz_filtered_cloud, xyz_filter_cloud_msg);
-                sensor_msgs::msg::PointCloud2 transformed_cloud;
-                pcl_ros::transformPointCloud(world_frame, stransform, xyz_filter_cloud_msg, transformed_cloud);
-                pcl::PointCloud<pcl::PointXYZ> final_cloud;
-                pcl::fromROSMsg(transformed_cloud, final_cloud);
-
 
                 std::string fname;
+                
+                fname = pcl_data_path + boost::lexical_cast<std::string>(recent_cloud -> header.stamp.nanosec) + ".pcd";
 
-                fname = pcl_data_path + boost::lexical_cast<std::string>(transformed_cloud.header.stamp.nanosec) + ".pcd";
-
-                impl_.writeBinary(
-                    fname, final_cloud);
-
-
-
-
-            /*
-             * CONVERT PointCloud2 ROS->PCL
-             */
-            // pcl::PointCloud<pcl::PointXYZ> cloud;
-            // pcl::fromROSMsg(transformed_cloud, cloud);
-            /**/
-            /* ========================================
-             * Fill Code: VOXEL GRID
-             * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_ptr(new pcl::PointCloud<pcl::PointXYZ>(cloud));
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_voxel_filtered(new pcl::PointCloud<pcl::PointXYZ>());
-            // pcl::VoxelGrid<pcl::PointXYZ> voxel_filter;
-            // voxel_filter.setInputCloud(cloud_ptr);
-            // voxel_filter.setLeafSize(voxel_leaf_size, voxel_leaf_size, voxel_leaf_size);
-            // voxel_filter.filter(*cloud_voxel_filtered);
-
-            /* ========================================
-             * Fill Code: PASSTHROUGH FILTER(S)
-             * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ> xf_cloud, yf_cloud, zf_cloud;
-            // pcl::PassThrough<pcl::PointXYZ> pass_x;
-            // pass_x.setInputCloud(cloud_voxel_filtered);
-            // pass_x.setFilterFieldName("x");
-            // pass_x.setFilterLimits(x_filter_min, x_filter_max);
-            // pass_x.filter(xf_cloud);
-
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr xf_cloud_ptr(new pcl::PointCloud<pcl::PointXYZ>(xf_cloud));
-            // pcl::PassThrough<pcl::PointXYZ> pass_y;
-            // pass_y.setInputCloud(xf_cloud_ptr);
-            // pass_y.setFilterFieldName("y");
-            // pass_y.setFilterLimits(y_filter_min, y_filter_max);
-            // pass_y.filter(yf_cloud);
-
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr yf_cloud_ptr(new pcl::PointCloud<pcl::PointXYZ>(yf_cloud));
-            // pcl::PassThrough<pcl::PointXYZ> pass_z;
-            // pass_z.setInputCloud(yf_cloud_ptr);
-            // pass_z.setFilterFieldName("z");
-            // pass_z.setFilterLimits(z_filter_min, z_filter_max);
-            // pass_z.filter(zf_cloud);
-
-            /* ========================================
-             * Fill Code: CROPBOX (Optional)
-             * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ> xyz_filtered_cloud;
-            // pcl::CropBox<pcl::PointXYZ> crop;
-            // crop.setInputCloud(cloud_voxel_filtered);
-            // Eigen::Vector4f min_point_1 = Eigen::Vector4f(x_filter_min, y_filter_min, z_filter_min, 0);
-            // Eigen::Vector4f max_point_1 = Eigen::Vector4f(x_filter_max, y_filter_max, z_filter_max, 0);
-            // crop.setMin(min_point_1);
-            // crop.setMax(max_point_1);
-            // crop.filter(xyz_filtered_cloud);
-
-            /* ========================================
-             * Fill Code: PLANE SEGEMENTATION
-             * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cropped_cloud(new pcl::PointCloud<pcl::PointXYZ>(xyz_filtered_cloud));
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_f (new pcl::PointCloud<pcl::PointXYZ>);
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_filtered (new pcl::PointCloud<pcl::PointXYZ>);
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_plane (new pcl::PointCloud<pcl::PointXYZ> ());
-            // // Create the segmentation object for the planar model and set all the parameters
-            // pcl::SACSegmentation<pcl::PointXYZ> seg;
-            // pcl::PointIndices::Ptr inliers (new pcl::PointIndices);
-            // pcl::ModelCoefficients::Ptr coefficients (new pcl::ModelCoefficients);
-            // seg.setOptimizeCoefficients (true);
-            // seg.setModelType (pcl::SACMODEL_PLANE);
-            // seg.setMethodType (pcl::SAC_RANSAC);
-            // seg.setMaxIterations (plane_max_iter);
-            // seg.setDistanceThreshold (plane_dist_thresh);
-            // // Segment the largest planar component from the cropped cloud
-            // seg.setInputCloud (cropped_cloud);
-            // seg.segment (*inliers, *coefficients);
-            // if (inliers->indices.size () == 0)
-            // {
-            //     RCLCPP_WARN(this->get_logger(), "Could not estimate a planar model for the given dataset.") ;
-            // }
-
-            // // Extract the planar inliers from the input cloud
-            // pcl::ExtractIndices<pcl::PointXYZ> extract;
-            // extract.setInputCloud (cropped_cloud);
-            // extract.setIndices(inliers);
-            // extract.setNegative (false);
-
-            // // Get the points associated with the planar surface
-            // extract.filter (*cloud_plane);
-            // RCLCPP_INFO(this->get_logger(),
-            //             "PointCloud2 representing the planar component: '%ul' data points.", cloud_plane->points.size());
-
-            // // Remove the planar inliers, extract the rest
-            // extract.setNegative (true);
-            // extract.filter (*cloud_f);
-
-            // /* ========================================
-            //  * Fill Code: EUCLIDEAN CLUSTER EXTRACTION
-            //  * ========================================*/
-            // // Creating the KdTree object for the search method of the extraction
-            // pcl::search::KdTree<pcl::PointXYZ>::Ptr tree (new pcl::search::KdTree<pcl::PointXYZ>);
-            // *cloud_filtered = *cloud_f;
-            // tree->setInputCloud (cloud_filtered);
-
-            // std::vector<pcl::PointIndices> cluster_indices;
-            // pcl::EuclideanClusterExtraction<pcl::PointXYZ> ec;
-            // ec.setClusterTolerance (cluster_tol);
-            // ec.setMinClusterSize (cluster_min_size);
-            // ec.setMaxClusterSize (cluster_max_size);
-            // ec.setSearchMethod (tree);
-            // ec.setInputCloud (cloud_filtered);
-            // ec.extract (cluster_indices);
-
-            // std::vector<sensor_msgs::msg::PointCloud2::SharedPtr> pc2_clusters;
-            // std::vector<pcl::PointCloud<pcl::PointXYZ>::Ptr > clusters;
-
-            // int j = 0;
-            // for (const auto& cluster : cluster_indices)
-            // {
-            //     pcl::PointCloud<pcl::PointXYZ>::Ptr cloud_cluster (new pcl::PointCloud<pcl::PointXYZ>);
-
-            //     for (const auto& idx : cluster.indices) {
-            //         cloud_cluster->points.push_back((*cloud_filtered)[idx]);
-            //     }
-
-            //     cloud_cluster->width = cloud_cluster->points.size ();
-            //     cloud_cluster->height = 1;
-            //     cloud_cluster->is_dense = true;
-            //     RCLCPP_INFO(this->get_logger(), "Cluster has '%ul' points", cloud_cluster->points.size());
-            //     clusters.push_back(cloud_cluster);
-            //     sensor_msgs::msg::PointCloud2::SharedPtr tempROSMsg(new sensor_msgs::msg::PointCloud2);
-            //     pcl::toROSMsg(*cloud_cluster, *tempROSMsg);
-            //     pc2_clusters.push_back(tempROSMsg);
-
-            //     j++;
-
-            // }
+                Eigen::Vector4f origin = Eigen::Vector4f(stransform.transform.translation.x, stransform.transform.translation.y, stransform.transform.translation.z, 0.0f);
+                Eigen::Quaternionf orientation = Eigen::Quaternionf(stransform.transform.rotation.w, stransform.transform.rotation.x, stransform.transform.rotation.y, stransform.transform.rotation.z);
+                pcl::PCLPointCloud2 point_cloud2;
+                // RCLCPP_INFO(this->get_logger(), "Transformation: %f, %f, %f,  w: %f, x: %f, y: %f, z: %f", origin[0], origin[1], origin[2], orientation.w(), orientation.x(), orientation.y(), orientation.z());
+                // pcl::PCLPointCloud2::Ptr offground_cloud_2D(new pcl::PCLPointCloud2);
+                pcl::toPCLPointCloud2(xyz_inv_filtered_cloud, point_cloud2);
+                // pcl::PCLPointCloud2::Ptr point_cloud2_ptr(point_cloud2);
+                    
+                impl_.write(fname, point_cloud2, origin, orientation, false);
 
 
-            // /* ========================================
-            //  * Fill Code: STATISTICAL OUTLIER REMOVAL
-            //  * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr cluster_cloud_ptr= clusters.at(0);
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr sor_cloud_filtered(new pcl::PointCloud<pcl::PointXYZ>);
-            // pcl::StatisticalOutlierRemoval<pcl::PointXYZ> sor;
-            // sor.setInputCloud (cluster_cloud_ptr);
-            // sor.setMeanK (50);
-            // sor.setStddevMulThresh (1.0);
-            // sor.filter (*sor_cloud_filtered);
-
-
-            // /* ========================================
-            //  * BROADCAST TRANSFORM
-            //  * ========================================*/
-            // std::unique_ptr<tf2_ros::TransformBroadcaster> br = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
-
-            // geometry_msgs::msg::TransformStamped part_transform;
-
-            // tf2::Quaternion q;
-            // q.setRPY(0, 0, 0);
-            // part_transform.transform.rotation.x = q.x();
-            // part_transform.transform.rotation.y = q.y();
-            // part_transform.transform.rotation.z = q.z();
-            // part_transform.transform.rotation.w = q.w();
-
-            // //Here x,y, and z should be calculated based on the PointCloud2 filtering results
-            // part_transform.transform.translation.x = sor_cloud_filtered->at(1).x;
-            // part_transform.transform.translation.y = sor_cloud_filtered->at(1).y;
-            // part_transform.transform.translation.z = sor_cloud_filtered->at(1).z;
-            // part_transform.header.stamp = this->get_clock()->now();
-            // part_transform.header.frame_id = world_frame;
-            // part_transform.child_frame_id = "part";
-
-            // br->sendTransform(part_transform);
-
-            // /* ========================================
-            //  * Fill Code: POLYGONAL SEGMENTATION
-            //  * ========================================*/
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr sensor_cloud_ptr (new pcl::PointCloud<pcl::PointXYZ>(cloud));
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr prism_filtered_cloud (new pcl::PointCloud<pcl::PointXYZ>);
-            // pcl::PointCloud<pcl::PointXYZ>::Ptr pick_surface_cloud_ptr(new pcl::PointCloud<pcl::PointXYZ>);
-            // pcl::ExtractPolygonalPrismData<pcl::PointXYZ> prism;
-            // pcl::ExtractIndices<pcl::PointXYZ> extract_ind;
-            // prism.setInputCloud(sensor_cloud_ptr);
-            // pcl::PointIndices::Ptr pt_inliers (new pcl::PointIndices());
-
-            // // create prism surface
-            // double box_length=0.25;
-            // double box_width=0.25;
-            // pick_surface_cloud_ptr->width = 5;
-            // pick_surface_cloud_ptr->height = 1;
-            // pick_surface_cloud_ptr->points.resize(5);
-
-            // pick_surface_cloud_ptr->points[0].x = 0.5f*box_length;
-            // pick_surface_cloud_ptr->points[0].y = 0.5f*box_width;
-            // pick_surface_cloud_ptr->points[0].z = 0;
-
-            // pick_surface_cloud_ptr->points[1].x = -0.5f*box_length;
-            // pick_surface_cloud_ptr->points[1].y = 0.5f*box_width;
-            // pick_surface_cloud_ptr->points[1].z = 0;
-
-            // pick_surface_cloud_ptr->points[2].x = -0.5f*box_length;
-            // pick_surface_cloud_ptr->points[2].y = -0.5f*box_width;
-            // pick_surface_cloud_ptr->points[2].z = 0;
-
-            // pick_surface_cloud_ptr->points[3].x = 0.5f*box_length;
-            // pick_surface_cloud_ptr->points[3].y = -0.5f*box_width;
-            // pick_surface_cloud_ptr->points[3].z = 0;
-
-            // pick_surface_cloud_ptr->points[4].x = 0.5f*box_length;
-            // pick_surface_cloud_ptr->points[4].y = 0.5f*box_width;
-            // pick_surface_cloud_ptr->points[4].z = 0;
-
-            // Eigen::Affine3d eigen3d = tf2::transformToEigen(part_transform);
-            // pcl::transformPointCloud(*pick_surface_cloud_ptr,*pick_surface_cloud_ptr,Eigen::Affine3f(eigen3d));
-
-            // prism.setInputPlanarHull( pick_surface_cloud_ptr);
-            // prism.setHeightLimits(-10,10);
-
-            // prism.segment(*pt_inliers);
-
-            // extract_ind.setInputCloud(sensor_cloud_ptr);
-            // extract_ind.setIndices(pt_inliers);
-
-            // extract_ind.setNegative(true);
-            // extract_ind.filter(*prism_filtered_cloud);
-
-            /* ========================================
-             * CONVERT PointCloud2 PCL->ROS
-             * PUBLISH CLOUD
-             * Fill Code: UPDATE AS NECESSARY
-             * ========================================*/
-
-            this->publishPointCloud(voxel_grid_publisher_, final_cloud);
-            // this->publishPointCloud(passthrough_publisher_, zf_cloud); // this->publishPointCloud(passthrough_publisher_, xyz_filtered_cloud);
-            // this->publishPointCloud(plane_publisher_, *cloud_f);
-            // this->publishPointCloud(euclidean_publisher_, *(clusters.at(0)));
-            // this->publishPointCloud(stat_publisher_, *sor_cloud_filtered);
-            // this->publishPointCloud(polygon_publisher_, *prism_filtered_cloud);
+                this->publishPointCloud(filtered_cloud_publisher_, xyz_inv_filtered_cloud);
 
         }
            catch (const pcl::IOException & ex) {
                 RCLCPP_WARN(this->get_logger(), "Exception thrown during PCL processing: %s", ex.what());
                 return;
+        }
     }
-}
 
         void publishPointCloud(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr publisher,
                                pcl::PointCloud<pcl::PointXYZ> point_cloud)
@@ -467,6 +234,28 @@ class PerceptionNode : public rclcpp::Node
             pc2_cloud->header.frame_id = world_frame;
             pc2_cloud->header.stamp = this->get_clock()->now();
             publisher->publish(*pc2_cloud);
+        }
+
+        void tf_writer()
+        {
+            geometry_msgs::msg::TransformStamped utm_transform;
+            try
+            {
+                utm_transform = tf_buffer_->lookupTransform(world_frame, map_frame,
+                                                            tf2::TimePointZero, tf2::durationFromSec(10.0));
+                std::ofstream f;
+                f.open(pcl_data_path + "transform.txt");
+                f << utm_transform << std::endl;
+
+                f.close();
+                
+
+            }
+            catch (const tf2::TransformException & ex)
+            {
+                RCLCPP_ERROR(this->get_logger(), "%s", ex.what());
+                }
+
         }
 
         // void savePCD()
@@ -487,19 +276,15 @@ class PerceptionNode : public rclcpp::Node
         /*
          * Publishers
          */
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr voxel_grid_publisher_;
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr passthrough_publisher_;
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr plane_publisher_;
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr euclidean_publisher_;
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr stat_publisher_;
-        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr polygon_publisher_;
+        rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr filtered_cloud_publisher_;
 
         /*
          * Parameters
          */
         std::string cloud_topic;
         std::string world_frame;
-        std::string camera_frame;
+        std::string map_frame;
+        std::string lidar_frame;
         std::string pcl_data_path;
         float voxel_leaf_size;
         float x_filter_min;
