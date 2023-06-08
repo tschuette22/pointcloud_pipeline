@@ -254,7 +254,14 @@ class PerceptionNode : public rclcpp::Node
             catch (const tf2::TransformException & ex)
             {
                 RCLCPP_ERROR(this->get_logger(), "%s", ex.what());
-                }
+                std::ofstream f;
+                f.open(pcl_data_path + "transform.txt");
+                f << "0.0,0.0,0.0,0.0,0.0,0.0,1.0" << std::endl;
+
+                f.close();
+                
+
+            }
 
         }
 

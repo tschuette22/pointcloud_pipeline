@@ -18,7 +18,7 @@ def generate_launch_description():
             parameters=[
                 {"cloud_topic": "/cloud"},
                 {"world_frame": "utm"},
-                {"map_frame": "map"},
+                {"map_frame": "world"},
                 {"lidar_frame": "cloud"},
                 {"voxel_leaf_size": 0.02}, # m
                 {"x_filter_min": -20.0},    # m
