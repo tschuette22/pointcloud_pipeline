@@ -17,21 +17,22 @@ def generate_launch_description():
             output='screen',
             parameters=[
                 {"cloud_topic": "/cloud"},
-                {"world_frame": "map"},
-                {"camera_frame": "cloud"},
+                {"world_frame": "utm"},
+                {"map_frame": "world"},
+                {"lidar_frame": "cloud"},
                 {"voxel_leaf_size": 0.02}, # m
                 {"x_filter_min": -20.0},    # m
                 {"x_filter_max": 20.0},     # m
                 {"y_filter_min": -3.0},    # m
                 {"y_filter_max": 3.0},     # m
-                {"z_filter_min": -2.5},    # m
-                {"z_filter_max": 4.0},     # m
-                {"x_inv_filter_min": -0.3},    # m <-0.3 m leads to self-detection
-                {"x_inv_filter_max": 0.0},     # m < 0.0 m leads to self-detection
-                {"y_inv_filter_min": -0.3},    # m <-0.3m leads to self-detection
-                {"y_inv_filter_max": 0.3},     # m <0.3m leads to self-detection
-                {"z_inv_filter_min": -2.5},    # m
-                {"z_inv_filter_max": 4.0},     # m
+                {"z_filter_min": -5.0},    # m
+                {"z_filter_max": 5.0},     # m
+                {"x_inv_filter_min": -0.6},    # m -0.4 m seems to lead to self-detection; -0.6 m seems ok
+                {"x_inv_filter_max": 0.2},     # m  0.1 m seems to lead to self-detection
+                {"y_inv_filter_min": -0.6},    # m -0.4m leads to self-detection
+                {"y_inv_filter_max": 0.6},     # m 0.4m leads to self-detection
+                {"z_inv_filter_min": -0.8},    # m
+                {"z_inv_filter_max": 0.5},     # m
                 {"plane_max_iterations": 100},
                 {"plane_distance_threshold": 0.03},
                 {"cluster_tolerance": 0.02},
