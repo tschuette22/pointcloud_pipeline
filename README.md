@@ -51,13 +51,8 @@ All parameters can be set via the launch file (`launch/processing_node.launch.py
 | `map_frame` | `world` | Map TF frame |
 | `lidar_frame` | `cloud` | Sensor TF frame |
 | `pcl_data_path` | `./pcl_data` | Output directory for `.pcd` files and `transform.txt` |
-| `voxel_leaf_size` | `0.02` | Voxel grid leaf size (m) — declared but not applied in the current pipeline |
 | `x/y/z_filter_min/max` | see launch file | Outer CropBox bounds (region of interest) |
 | `x/y/z_inv_filter_min/max` | see launch file | Inner CropBox bounds (self-exclusion zone) |
-| `plane_max_iterations` | `100` | RANSAC max iterations — declared for future plane segmentation |
-| `plane_distance_threshold` | `0.03` | RANSAC distance threshold — declared for future plane segmentation |
-| `cluster_tolerance` | `0.02` | Euclidean cluster tolerance — declared for future clustering |
-| `cluster_min/max_size` | `1` / `10000` | Cluster size bounds — declared for future clustering |
 
 ## Topics
 

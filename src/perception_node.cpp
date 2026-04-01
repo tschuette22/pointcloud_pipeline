@@ -52,11 +52,10 @@ class PerceptionNode : public rclcpp::Node
             /*
              * SET UP PARAMETERS (COULD BE INPUT FROM LAUNCH FILE/TERMINAL)
              */
-            rclcpp::Parameter cloud_topic_param, world_frame_param, map_frame_param, lidar_frame_param, pcl_data_path_param, voxel_leaf_size_param,
+            rclcpp::Parameter cloud_topic_param, world_frame_param, map_frame_param, lidar_frame_param, pcl_data_path_param,
                 x_filter_min_param, x_filter_max_param, y_filter_min_param, y_filter_max_param, z_filter_min_param,
                 z_filter_max_param, x_inv_filter_min_param, x_inv_filter_max_param, y_inv_filter_min_param, y_inv_filter_max_param, z_inv_filter_min_param,
-                z_inv_filter_max_param, plane_max_iter_param, plane_dist_thresh_param, cluster_tol_param,
-                cluster_min_size_param, cluster_max_size_param;
+                z_inv_filter_max_param;
 
             RCLCPP_INFO(this->get_logger(), "Getting parameters");
 
@@ -65,7 +64,6 @@ class PerceptionNode : public rclcpp::Node
             this->get_parameter_or("map_frame", map_frame_param, rclcpp::Parameter("", "map"));
             this->get_parameter_or("lidar_frame", lidar_frame_param, rclcpp::Parameter("", "kinect_link"));
             this->get_parameter_or("pcl_data_path", pcl_data_path_param, rclcpp::Parameter("", "/home/karuna/Data/pcd/"));
-            this->get_parameter_or("voxel_leaf_size", voxel_leaf_size_param, rclcpp::Parameter("", 0.002));
             this->get_parameter_or("x_filter_min", x_filter_min_param, rclcpp::Parameter("", -2.5));
             this->get_parameter_or("x_filter_max", x_filter_max_param, rclcpp::Parameter("", 2.5));
             this->get_parameter_or("y_filter_min", y_filter_min_param, rclcpp::Parameter("", -2.5));
@@ -78,17 +76,11 @@ class PerceptionNode : public rclcpp::Node
             this->get_parameter_or("y_inv_filter_max", y_inv_filter_max_param, rclcpp::Parameter("", 2.5));
             this->get_parameter_or("z_inv_filter_min", z_inv_filter_min_param, rclcpp::Parameter("", -2.5));
             this->get_parameter_or("z_inv_filter_max", z_inv_filter_max_param, rclcpp::Parameter("", 2.5));
-            this->get_parameter_or("plane_max_iterations", plane_max_iter_param, rclcpp::Parameter("", 50));
-            this->get_parameter_or("plane_distance_threshold", plane_dist_thresh_param, rclcpp::Parameter("", 0.05));
-            this->get_parameter_or("cluster_tolerance", cluster_tol_param, rclcpp::Parameter("", 0.01));
-            this->get_parameter_or("cluster_min_size", cluster_min_size_param, rclcpp::Parameter("", 1));
-            this->get_parameter_or("cluster_max_size", cluster_max_size_param, rclcpp::Parameter("", 10000));
 
             cloud_topic = cloud_topic_param.as_string();
             world_frame = world_frame_param.as_string();
             map_frame = map_frame_param.as_string();
             lidar_frame = lidar_frame_param.as_string();
-            voxel_leaf_size = float(voxel_leaf_size_param.as_double());
             pcl_data_path = pcl_data_path_param.as_string();
             x_filter_min = x_filter_min_param.as_double();
             x_filter_max = x_filter_max_param.as_double();
@@ -102,11 +94,6 @@ class PerceptionNode : public rclcpp::Node
             y_inv_filter_max = y_inv_filter_max_param.as_double();
             z_inv_filter_min = z_inv_filter_min_param.as_double();
             z_inv_filter_max = z_inv_filter_max_param.as_double();
-            plane_max_iter = plane_max_iter_param.as_int();
-            plane_dist_thresh = plane_dist_thresh_param.as_double();
-            cluster_tol = cluster_tol_param.as_double();
-            cluster_min_size = cluster_min_size_param.as_int();
-            cluster_max_size = cluster_max_size_param.as_int();
 
             /*
              * SET UP SUBSCRIBER
@@ -293,7 +280,6 @@ class PerceptionNode : public rclcpp::Node
         std::string map_frame;
         std::string lidar_frame;
         std::string pcl_data_path;
-        float voxel_leaf_size;
         float x_filter_min;
         float x_filter_max;
         float y_filter_min;
@@ -306,11 +292,6 @@ class PerceptionNode : public rclcpp::Node
         float y_inv_filter_max;
         float z_inv_filter_min;
         float z_inv_filter_max;
-        int plane_max_iter;
-        float plane_dist_thresh;
-        float cluster_tol;
-        int cluster_min_size;
-        int cluster_max_size;
 
         /*
          * TF
