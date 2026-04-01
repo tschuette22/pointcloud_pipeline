@@ -156,7 +156,7 @@ class PerceptionNode : public rclcpp::Node
 
 
             /* ========================================
-             * Fill Code: CROPBOX (Optional)
+             * CROPBOX
              * ========================================*/
             pcl::PointCloud<pcl::PointXYZ> cloud;
             pcl::fromROSMsg(*recent_cloud, cloud);
@@ -231,7 +231,7 @@ class PerceptionNode : public rclcpp::Node
 
             sensor_msgs::msg::PointCloud2::SharedPtr pc2_cloud(new sensor_msgs::msg::PointCloud2);
             pcl::toROSMsg(point_cloud, *pc2_cloud);
-            pc2_cloud->header.frame_id = world_frame;
+            pc2_cloud->header.frame_id = map_frame;
             pc2_cloud->header.stamp = this->get_clock()->now();
             publisher->publish(*pc2_cloud);
         }
@@ -265,18 +265,18 @@ class PerceptionNode : public rclcpp::Node
 
         }
 
-        // void savePCD()
-        // {
-        //     std::string fname;
-        //     if (file_name_.empty()) {
-        //         fname = boost::lexical_cast<std::string>(cloud->header.stamp.toSec()) + ".pcd";
-        //     } else {
-        //         fname = file_name_;
-        //     }
-        //     impl_.write(
-        //         fname, pcl_cloud, Eigen::Vector4f::Zero(),
-        //         Eigen::Quaternionf::Identity(), binary_mode_);
-        // }
+        void savePCD()
+        {
+            std::string fname;
+            if (file_name_.empty()) {
+                fname = boost::lexical_cast<std::string>(cloud->header.stamp.toSec()) + ".pcd";
+            } else {
+                fname = file_name_;
+            }
+            impl_.write(
+                fname, pcl_cloud, Eigen::Vector4f::Zero(),
+                Eigen::Quaternionf::Identity(), binary_mode_);
+        }
 
         rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_subscriber_;
 
